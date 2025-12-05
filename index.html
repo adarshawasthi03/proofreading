@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Typing Helper — Pinch Zoom Ready</title>
+<style>
+  :root{
+    --bg: linear-gradient(180deg,#f3f6ff,#eef3ff);
+    --card: #ffffff;
+    --muted: #6b7280;
+    --accent: #4f61ff;
+    --radius:14px;
+    --shadow: 0 10px 30px rgba(16,24,40,0.08);
+  }
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,-apple-system,Arial;background:var(--bg);color:#071024;}
+  /* topbar */
+  .topbar{
+    position:fixed;left:0;right:0;top:0;height:76px;padding:12px 14px;display:flex;align-items:center;gap:12px;
+    justify-content:space-between;z-index:100;background:rgba(255,255,255,0.6);backdrop-filter:blur(6px);box-shadow:0 4px 18px rgba(16,24,40,0.04);
+  }
+  .left-controls{display:flex;gap:8px;align-items:center;}
+  input[type=file]{background:var(--card);border:1px solid rgba(11,18,32,0.06);padding:8px 12px;border-radius:10px;cursor:pointer;}
+  .btn{background:linear-gradient(180deg,var(--accent),#2f46ff);color:#fff;border:none;padding:9px 14px;border-radius:10px;font-weight:600;cursor:pointer;box-shadow:var(--shadow);}
+  .btn.ghost{background:transparent;color:var(--muted);border:1px solid rgba(11,18,32,0.06);box-shadow:none;}
+  .btn.small{padding:8px 10px;font-size:14px;}
+  .hint{font-size:13px;color:var(--muted);margin-left:8px;}
+  /* split slider center */
+  .top-center{display:flex;align-items:center;gap:8px;}
+  .split-label{font-size:13px;color:var(--muted);min-width:96px;text-align:center;}
+  .split-range{width:220px;appearance:none;height:8px;border-radius:999px;background:linear-gradient(90deg,var(--accent),#7be0ff);outline:none;box-shadow:0 6px 18px rgba(80,97,255,0.12);}
+  /* main layout */
+  .main{position:fixed;left:0;right:0;top:92px;bottom:0;display:grid;grid-template-rows:var(--img-height,55%) 1fr;gap:12px;padding:12px;box-sizing:border-box;overflow:hidden;}
+  .card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);border:1px solid rgba(11,18,32,0.04);overflow:hidden;}
+  /* image area */
+  .image-area{height:100%;display:flex;align-items:flex-start;justify-content:center;padding:10px;touch-action: none; /* important for custom touch handling */ }
+  .img-wrapper{position:relative;display:inline-block;will-change:transform;}
+  #imgPreview{display:block;max-width:none;max-height:none;border-radius:8px;user-select:none;pointer-events:none;}
+  /* text area */
+  .text-area{height:100%;padding:12px;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;overflow:auto;}
+  #typingBox{width:100%;height:100%;min-height:120px;border:0;background:transparent;outline:none;resize:none;font-size:16px;line-height:1.6;padding:12px;border-radius:8px;color:#071024;}
+  .sub-controls{display:flex;gap:8px;align-items:center;justify-content:flex-end;}
+  /* responsive */
+  @media (max-width:820px){
+    .topbar{height:110px;flex-direction:column;align-items:flex-start;gap:8px;padding:10px;}
+    .top-center{width:100%;display:flex;justify-content:space-between;align-items:center;}
+    .split-range{width:calc(100% - 140px);}
+    .main{top:122px;padding:10px;grid-template-rows:60% 40%;}
+    .hint{display:none;}
+  }
+  @media (max-width:420px){
+    .split-label{display:none;}
+    .split-range{width:100%;}
+    .btn{padding:8px 10px;font-size:14px;}
+  }
+</style>
+</head>
+<body>
+
+  <div class="topbar" role="toolbar" aria-label="Top controls">
+    <div class="left-controls">
+      <input id="fileInput" type="file" accept="image/*" aria-label="Upload image">
+      <span class="hint">Upload image → Pinch to zoom & pan</span>
+    </div>
+
+    <div class="top-center" aria-hidden="false">
+      <span class="split-label">Adjust Split</span>
+      <input id="splitRange" class="split-range" type="range" min="25" max="80" value="55" aria-label="Adjust split">
+    </div>
+
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button id="zoomIn" class="btn small" aria-label="Zoom in">Zoom +</button>
+      <button id="zoomOut" class="btn ghost small" aria-label="Zoom out">Zoom -</button>
+      <button id="reset" class="btn ghost small" aria-label="Reset">Reset</button>
+      <button id="download" class="btn" aria-label="Download text">Download</button>
+    </div>
+  </div>
+
+  <div class="main" id="main">
+    <div class="card image-area" id="imageArea">
+      <div class="img-wrapper" id="imgWrapper">
+        <img id="imgPreview" src="" alt="Preview image">
+      </div>
+    </div>
+
+    <div class="card text-area">
+      <textarea id="typingBox" placeholder="Type what you see in the image..."></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div style="color:var(--muted);font-size:13px;">Tip: pinch to zoom & drag to pan</div>
+        <div class="sub-controls">
+          <button id="saveLocal" class="btn ghost small">Save (Local)</button>
+          <button id="downloadBottom" class="btn small">Download</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* -------------- Utilities -------------- */
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* -------------- Elements -------------- */
+const fileInput = document.getElementById('fileInput');
+const imgPreview = document.getElementById('imgPreview');
+const imgWrapper = document.getElementById('imgWrapper');
+const imageArea = document.getElementById('imageArea');
+const splitRange = document.getElementById('splitRange');
+const main = document.getElementById('main');
+const zoomInBtn = document.getElementById('zoomIn');
+const zoomOutBtn = document.getElementById('zoomOut');
+const resetBtn = document.getElementById('reset');
+const downloadBtn = document.getElementById('download');
+const downloadBtn2 = document.getElementById('downloadBottom');
+const saveLocal = document.getElementById('saveLocal');
+const typingBox = document.getElementById('typingBox');
+
+/* -------------- State -------------- */
+let scale = 1;
+let lastScale = 1;
+let startDist = 0;
+let startMid = null;
+let translate = { x: 0, y: 0 };
+let lastTranslate = { x: 0, y: 0 };
+let isPanning = false;
+let lastTouch = null;
+let imgNatural = { w: 0, h: 0 };
+
+/* -------------- Image load & initial sizing -------------- */
+fileInput.addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  imgPreview.src = URL.createObjectURL(f);
+  // reset transform
+  scale = 1; translate = { x: 0, y: 0 }; lastTranslate = { x: 0, y: 0 }; update();
+});
+
+imgPreview.addEventListener('load', () => {
+  imgNatural.w = imgPreview.naturalWidth || imgPreview.width || 600;
+  imgNatural.h = imgPreview.naturalHeight || imgPreview.height || 400;
+  // ensure wrapper has initial size to allow panning limits
+  imgWrapper.style.width = (imgNatural.w) + 'px';
+  imgWrapper.style.height = (imgNatural.h) + 'px';
+  update();
+});
+
+/* -------------- Transform / Render -------------- */
+function update(){
+  // clamp scale
+  scale = clamp(scale, 0.4, 6);
+  // compute image size after scale
+  const iw = (imgNatural.w || imgPreview.width || 600) * scale;
+  const ih = (imgNatural.h || imgPreview.height || 400) * scale;
+  // container size
+  const cw = imageArea.clientWidth;
+  const ch = imageArea.clientHeight;
+  // compute max translate (so user can't pan image far out)
+  const maxX = Math.max(0, (iw - cw) / 2);
+  const maxY = Math.max(0, (ih - ch) / 2);
+  // clamp translate to [-max, max]
+  translate.x = clamp(translate.x, -maxX - 40, maxX + 40); // small overscroll allowance
+  translate.y = clamp(translate.y, -maxY - 40, maxY + 40);
+  // apply transform: we center image by translateToCenter + user translate
+  const centerX = (cw - iw) / 2;
+  const centerY = (ch - ih) / 2;
+  // final translate: center + user
+  const finalX = centerX + translate.x;
+  const finalY = centerY + translate.y;
+  imgWrapper.style.transform = `translate(${finalX}px, ${finalY}px) scale(${scale})`;
+  // keep wrapper size = natural size (so transform origin top-left consistent)
+  imgWrapper.style.width = imgNatural.w + 'px';
+  imgWrapper.style.height = imgNatural.h + 'px';
+}
+
+/* -------------- Touch handlers for pinch & pan -------------- */
+function getDistance(t1, t2){
+  const dx = t2.clientX - t1.clientX;
+  const dy = t2.clientY - t1.clientY;
+  return Math.sqrt(dx*dx + dy*dy);
+}
+function getMidpoint(t1, t2){
+  return { x: (t1.clientX + t2.clientX)/2, y: (t1.clientY + t2.clientY)/2 };
+}
+
+imageArea.addEventListener('touchstart', (ev) => {
+  if (ev.touches.length === 2){
+    ev.preventDefault();
+    startDist = getDistance(ev.touches[0], ev.touches[1]);
+    lastScale = scale;
+    startMid = getMidpoint(ev.touches[0], ev.touches[1]);
+  } else if (ev.touches.length === 1){
+    // start panning
+    isPanning = true;
+    lastTouch = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+    lastTranslate = { ...translate };
+  }
+}, { passive:false });
+
+imageArea.addEventListener('touchmove', (ev) => {
+  if (ev.touches.length === 2){
+    ev.preventDefault();
+    const dist = getDistance(ev.touches[0], ev.touches[1]);
+    const mid = getMidpoint(ev.touches[0], ev.touches[1]);
+    const delta = dist / startDist;
+    // compute new scale
+    const newScale = clamp(lastScale * delta, 0.4, 6);
+    // adjust translate so zoom anchors to midpoint
+    // convert midpoint to image local coordinates
+    const rect = imageArea.getBoundingClientRect();
+    const localMidX = mid.x - rect.left;
+    const localMidY = mid.y - rect.top;
+    // compute current image position and size
+    const cw = imageArea.clientWidth;
+    const ch = imageArea.clientHeight;
+    const iw = imgNatural.w * scale;
+    const ih = imgNatural.h * scale;
+    // compute center offsets
+    // We approximate adjustment by shifting translate proportional to midpoint delta
+    const preScale = scale;
+    scale = newScale;
+    // adjust translate so the point under midpoint stays roughly under finger
+    const sx = (localMidX - (cw - iw)/2 - translate.x) / preScale;
+    const sy = (localMidY - (ch - ih)/2 - translate.y) / preScale;
+    translate.x = translate.x - (scale - preScale) * sx;
+    translate.y = translate.y - (scale - preScale) * sy;
+    update();
+  } else if (ev.touches.length === 1 && isPanning){
+    ev.preventDefault();
+    const t = ev.touches[0];
+    const dx = t.clientX - lastTouch.x;
+    const dy = t.clientY - lastTouch.y;
+    translate.x = lastTranslate.x + dx;
+    translate.y = lastTranslate.y + dy;
+    update();
+  }
+}, { passive:false });
+
+imageArea.addEventListener('touchend', (ev) => {
+  if (ev.touches.length < 2){
+    startDist = 0; startMid = null; lastScale = scale;
+  }
+  if (ev.touches.length === 0){
+    isPanning = false; lastTouch = null; lastTranslate = { ...translate };
+  }
+}, { passive:false });
+
+/* -------------- Mouse support: wheel zoom + drag pan -------------- */
+let isMouseDown = false;
+let mouseStart = null;
+let mouseLastTranslate = { x:0,y:0 };
+
+imageArea.addEventListener('mousedown', (ev) => {
+  ev.preventDefault();
+  isMouseDown = true;
+  mouseStart = { x: ev.clientX, y: ev.clientY };
+  mouseLastTranslate = { ...translate };
+});
+window.addEventListener('mousemove', (ev) => {
+  if (!isMouseDown) return;
+  ev.preventDefault();
+  const dx = ev.clientX - mouseStart.x;
+  const dy = ev.clientY - mouseStart.y;
+  translate.x = mouseLastTranslate.x + dx;
+  translate.y = mouseLastTranslate.y + dy;
+  update();
+});
+window.addEventListener('mouseup', () => {
+  if (isMouseDown){
+    isMouseDown = false;
+    mouseStart = null;
+    mouseLastTranslate = { ...translate };
+  }
+});
+imageArea.addEventListener('wheel', (ev) => {
+  // ctrl + wheel for zoom or normal wheel with ctrl? we implement wheel zoom with ctrlKey OR with wheel+shift
+  if (!ev.ctrlKey){
+    // optionally allow wheel pan when not zoomed, else ignore to avoid scroll clash
+    return;
+  }
+  ev.preventDefault();
+  const delta = -ev.deltaY;
+  const zoomDelta = delta > 0 ? 0.08 : -0.08;
+  const prev = scale;
+  const rect = imageArea.getBoundingClientRect();
+  const localX = ev.clientX - rect.left;
+  const localY = ev.clientY - rect.top;
+  // zoom around mouse point
+  scale = clamp(scale + zoomDelta, 0.4, 6);
+  // adjust translate to keep mouse point stable
+  const cw = imageArea.clientWidth;
+  const ch = imageArea.clientHeight;
+  const sx = (localX - (cw - imgNatural.w*prev)/2 - translate.x) / prev;
+  const sy = (localY - (ch - imgNatural.h*prev)/2 - translate.y) / prev;
+  translate.x = translate.x - (scale - prev) * sx;
+  translate.y = translate.y - (scale - prev) * sy;
+  update();
+}, { passive:false });
+
+/* -------------- Buttons -------------- */
+zoomInBtn.addEventListener('click', ()=>{ scale = clamp(scale + 0.15, 0.4, 6); update(); });
+zoomOutBtn.addEventListener('click', ()=>{ scale = clamp(scale - 0.15, 0.4, 6); update(); });
+resetBtn.addEventListener('click', ()=>{ scale = 1; translate = {x:0,y:0}; update(); });
+
+/* -------------- Split slider -------------- */
+splitRange.addEventListener('input', (e) => {
+  main.style.setProperty('--img-height', e.target.value + '%');
+});
+
+/* -------------- Download / Save -------------- */
+function downloadText(){
+  const text = typingBox.value || '';
+  const blob = new Blob([text], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'typed_text.txt';
+  a.click();
+}
+downloadBtn.addEventListener('click', downloadText);
+downloadBtn2.addEventListener('click', downloadText);
+
+saveLocal.addEventListener('click', ()=>{
+  try{
+    localStorage.setItem('typing_tool_text_v2', typingBox.value);
+    alert('Saved locally in browser storage');
+  }catch(e){ alert('Save failed: ' + e.message); }
+});
+
+/* -------------- Autosave (debounced) -------------- */
+let autosaveTimer;
+typingBox.addEventListener('input', ()=>{
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(()=>{
+    try{ localStorage.setItem('typing_tool_text_v2', typingBox.value); }catch(e){}
+  }, 1200);
+});
+/* Load saved */
+try {
+  const saved = localStorage.getItem('typing_tool_text_v2');
+  if (saved) typingBox.value = saved;
+} catch(e){}
+
+/* initialize variable */
+main.style.setProperty('--img-height', splitRange.value + '%');
+update(); // safe no-op if no image
+</script>
+
+</body>
+</html>
